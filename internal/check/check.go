@@ -27,12 +27,13 @@ const (
 type Level string
 
 const (
-	LevelContract  Level = "契约骨架"   // manifest/call/stdio/ping/生命周期
+	LevelContract  Level = "契约骨架"   // manifest / call / ping / 生命周期（stdio 已删）
 	LevelControl   Level = "控制面"    // 声明的每个能力
 	LevelChat      Level = "会话面"    // chat.generate 单轮
 	LevelMultiTurn Level = "多轮对话"   // 模拟真实场景的多轮上下文
 	LevelSession   Level = "会话管理"   // web 逆向渠道 conv-*
 	LevelHook      Level = "拦截器"    // hook.stream 双向流（HOOK_PROTOCOL）
+	LevelTools     Level = "工具总线"  // manifest.tools[] 声明与派发（PLUGIN_TOOLS.md）
 	LevelUI        Level = "Web 界面" // ui slot + serve 命令（PLUGIN_PROTOCOL §3.1.1 / PLUGIN_CLI §2）
 	LevelLive      Level = "真实上游"   // 真实凭据 + flash 模型抽查
 	LevelUsage     Level = "用量口径"   // usage 字段口径一致性
@@ -65,7 +66,6 @@ type PluginReport struct {
 	PluginID string
 	Name     string
 	Version  string
-	Kind     string
 	Exe      string
 	Mode     Mode
 	// Mode 说明为什么用这个模式（报告要写清，用户要求失败必须显式）。
@@ -135,7 +135,7 @@ func (p *PluginReport) ByLevel() []struct {
 	Level Level
 	Items []Assertion
 } {
-	order := []Level{LevelContract, LevelControl, LevelChat, LevelMultiTurn, LevelUsage, LevelSession, LevelHook, LevelUI, LevelLive}
+	order := []Level{LevelContract, LevelControl, LevelTools, LevelChat, LevelMultiTurn, LevelUsage, LevelSession, LevelHook, LevelUI, LevelLive}
 	buckets := map[Level][]Assertion{}
 	for _, c := range p.Checks {
 		buckets[c.Level] = append(buckets[c.Level], c)

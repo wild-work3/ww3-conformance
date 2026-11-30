@@ -55,7 +55,7 @@ ww3-conformance --exe ./dist/myext-ext.exe --descriptor ./conformance.json
 ```
 
 最小示例见 [`examples/openai-compat.json`](examples/openai-compat.json)（渠道插件）与
-[`examples/loopguard.json`](examples/loopguard.json)（拦截器插件）。
+[`examples/agent.json`](examples/agent.json)（拦截器插件）。
 
 ### C 层：内置预设（本仓自带 19 个渠道的既有事实）
 
@@ -70,7 +70,7 @@ ww3-conformance --list                            # 列出可跑的插件
 
 ### 非单 exe 插件（Python / Node）
 
-契约只要求「能被 spawn 起来跑 `call`/`stdio`/`manifest`」，从未限制实现语言。
+契约只要求「能被 spawn 起来跑 `call` / `manifest`」，从未限制实现语言。
 `--` 之前是本工具的参数，之后**全部透传给被测进程**：
 
 ```bash
@@ -142,11 +142,34 @@ ww3-conformance --exe dist/myext-ext.exe --ui-proxy 127.0.0.1:18788 [--data <真
 
 ---
 
+## 工具总线：`manifest.tools[]` 断言（W3-66 / W3-67）
+
+契约权威：[`protocol/docs/PLUGIN_TOOLS.md`](../protocol/docs/PLUGIN_TOOLS.md)。工具是**可选能力**
+（不声明即记一条 `tools.undeclared` SKIP），且**与插件注册哪些插槽无关**——模型服务、拦截器、
+「只有工具没有对话」的插件都能声明。后者只需 `tools[]` + 空 `capabilities.conversation`（不写任何 `kind`）。
+
+**只有一种执行形态**（W3-67）：`method` 指向一个 `capabilities.control` 方法，core 按**控制面调用的同一路径**派发它。
+旧的 `exec{kind:rpc|cli|http|doc}` 已删除，写老形状会被判错。
+
+全部断言只看 manifest，**A 层即可跑（零网络、不实跑、不打上游）**：
+
+| 断言 | 含义 | 不过时怎么修 |
+|---|---|---|
+| `tools.undeclared` SKIP | 未声明 tools | 要暴露工具就加 `manifest.tools[]`；不打算暴露就忽略 |
+| `tools.shape` | id 正则 / description 非空 / **method 必填** / `output` ∈ `json`\|`text` / `params` 是 object 型 Schema / **旧 `exec` 子对象判错** | 对着 `PLUGIN_TOOLS.md §1` 逐字段改 |
+| `tools.ids-unique` | 工具 id 在插件内唯一 | 重名即改 id |
+| `tools.no-secret` | 工具元数据不得出现 `sk-` / `ghp_` / `Bearer ` | 删掉描述/参数里的凭据片段（描述会被注入提示词） |
+| `tools.method` | `method` 必须在 `capabilities.control` 里声明 | 补声明（否则 core 派发前就回 `not_supported`） |
+
+> **不做实跑断言**：method 的可调用性已由控制面层逐条验过，重复调用等于多打一次上游（AGENTS §6）。
+
+---
+
 ## 四层可测深度与三态结论
 
 | 层 | 触发条件 | 覆盖 |
 |---|---|---|
-| A | 只给 `--exe` | 契约骨架（manifest / 子命令 / stdout 纯 JSONL / 生命周期 / 能力一致性） |
+| A | 只给 `--exe` | 契约骨架（manifest / 子命令 / stdout 纯 JSONL / 生命周期 / 能力一致性）+ **工具总线结构断言**（零网络） |
 | B | A + `--descriptor` | 控制面（按声明的能力逐条验）+ 会话面 + 多轮历史下发 + usage 口径 |
 | C | `--dist`（本仓预设） | 19 个渠道全量回归 |
 | L | `--mode live --data <凭据目录>` | 真实上游单轮抽查（人工，不进 CI） |
@@ -171,7 +194,6 @@ ww3-conformance --exe ./dist/myext-ext.exe --descriptor ./conformance.json \
   "schema": 1,
   "id": "myext",
   "version": "1.0.0",
-  "kind": "channel",
   "mode": "offline",
   "verdict": "PASS",
   "counts": { "pass": 47, "warn": 0, "fail": 0, "skip": 0 },

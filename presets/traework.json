@@ -1,7 +1,6 @@
 {
   "schema": 1,
   "id": "traework",
-  "kind": "channel",
   "model": "traework/mock-flash",
   "live_model": "traework/doubao-seed-code",
   "auth": {

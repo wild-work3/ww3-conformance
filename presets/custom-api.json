@@ -1,7 +1,6 @@
 {
   "schema": 1,
   "id": "custom-api",
-  "kind": "channel",
   "model": "mock-flash",
   "extra_config": {
     "api_key": "sk-mock-1234567890"

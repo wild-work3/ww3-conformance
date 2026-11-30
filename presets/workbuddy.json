@@ -1,7 +1,6 @@
 {
   "schema": 1,
   "id": "workbuddy",
-  "kind": "channel",
   "model": "workbuddy/mock-flash",
   "live_model": "workbuddy/hunyuan-t1-flash",
   "auth": {

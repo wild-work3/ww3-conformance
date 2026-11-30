@@ -2,7 +2,7 @@
 //
 // 为什么需要单独一层：`hook.stream` 是**双向流**，与渠道的「一问一答 invoke」形态完全不同，
 // 渠道那套 chat.* 断言对它无意义（拦截器没有上游端点、没有模型、没有用量）。
-// 现状（改造前）hook 插件零用例：`--only loopguard` 直接「没有可跑的渠道」退出码 2。
+// 现状（改造前）hook 插件零用例：`--only agent` 直接「没有可跑的渠道」退出码 2。
 //
 // 契约权威：protocol/docs/HOOK_PROTOCOL.md。本文件只写**通用**断言（不需要渠道事实），
 // 插件专属的「主动终止」语义放描述文件的 hook 段（见 hookConfig）。
@@ -10,7 +10,6 @@ package suite
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -23,7 +22,7 @@ import (
 // hookConfig 是描述文件里 `hook` 段的形态（可选）。
 //
 // 只有需要验「主动终止」的插件才填：给一串要推的帧，声明期望的错误 kind。
-// 例（loopguard）：
+// 例（agent）：
 //
 //	"hook": {"terminate": {"frames": [{"event":"reasoning.delta","data":{"text":"同一行…"}} …],
 //	                       "want_kind": "reasoning_loop"}}
@@ -60,16 +59,16 @@ func hookStream(ctx context.Context, env *harness.Env, rep *check.PluginReport, 
 		{Event: "text.delta", Data: map[string]any{"text": "第二段"}},
 		{Event: "text.delta", Data: map[string]any{"text": "第三段"}},
 	}
-	got, err := runHookStream(ctx, env, push, "upstream.end", map[string]any{"ok": true})
+	got, gotEvs, err := runHookStream(ctx, env, push, "upstream.end", map[string]any{"ok": true})
 	if err != nil {
 		rep.Add(check.Assertion{Level: check.LevelHook, ID: "hook.stream", Name: "hook.stream 可调用",
 			Status: check.Fail, Detail: err.Error(), Contract: contract})
 		return
 	}
 	rep.Add(check.Assertion{Level: check.LevelHook, ID: "hook.stream", Name: "hook.stream 可调用",
-		Status: check.Pass, Detail: fmt.Sprintf("收到 %d 帧，result ok=%v", len(got.Events), got.OK), Contract: contract})
+		Status: check.Pass, Detail: fmt.Sprintf("收到 %d 帧，result ok=%v", len(gotEvs), got.OK), Contract: contract})
 
-	texts := deltaTexts(got.Events)
+	texts := deltaTexts(gotEvs)
 	want := []string{"第一段", "第二段", "第三段"}
 	if sameStrings(texts, want) {
 		rep.Add(check.Assertion{Level: check.LevelHook, ID: "hook.passthrough", Name: "普通事件原样透传",
@@ -80,7 +79,7 @@ func hookStream(ctx context.Context, env *harness.Env, rep *check.PluginReport, 
 	}
 
 	// ---- hook.end：upstream.end 不转发下游 ----
-	if hasEvent(got.Events, "upstream.end") {
+	if hasEvent(gotEvs, "upstream.end") {
 		rep.Add(check.Assertion{Level: check.LevelHook, ID: "hook.end", Name: "upstream.end 不转发",
 			Status: check.Fail, Detail: "下游收到了 upstream.end（该帧是 core 与 hook 之间的结束信号，不得转发）", Contract: contract})
 	} else if got.OK {
@@ -88,12 +87,12 @@ func hookStream(ctx context.Context, env *harness.Env, rep *check.PluginReport, 
 			Status: check.Pass, Detail: "未转发 upstream.end，且 result ok=true", Contract: contract})
 	} else {
 		rep.Add(check.Assertion{Level: check.LevelHook, ID: "hook.end", Name: "upstream.end 不转发",
-			Status: check.Fail, Detail: "upstream.end{ok:true} 之后 result 不是 ok=true: "+errKindText(got.Err), Contract: contract})
+			Status: check.Fail, Detail: "upstream.end{ok:true} 之后 result 不是 ok=true: " + errKindText(got.Err), Contract: contract})
 	}
 
 	// ---- hook.no-error-event：不得自行发 error 终止帧 ----
 	// 契约 §2-Y 红线：终止事件只能出现一次，由 core 统一发（hook 返回错误即可）。
-	if hasEvent(got.Events, "error") {
+	if hasEvent(gotEvs, "error") {
 		rep.Add(check.Assertion{Level: check.LevelHook, ID: "hook.no-error-event", Name: "不自行发 error 终止帧",
 			Status: check.Fail, Detail: "hook 自己发了 event=error（应 return 错误，由 core 统一发终止事件）", Contract: contract})
 	} else {
@@ -123,7 +122,7 @@ func hookStream(ctx context.Context, env *harness.Env, rep *check.PluginReport, 
 // hookTerminate 验「命中即终止」语义：hook 返回错误而不是正常收尾。
 func hookTerminate(ctx context.Context, env *harness.Env, rep *check.PluginReport, frames []hookFrame, wantKind string) {
 	const contract = "HOOK_PROTOCOL §3.4"
-	got, err := runHookStream(ctx, env, frames, "", nil)
+	got, _, err := runHookStream(ctx, env, frames, "", nil)
 	if err != nil {
 		rep.Add(check.Assertion{Level: check.LevelHook, ID: "hook.terminate", Name: "命中即终止",
 			Status: check.Fail, Detail: err.Error(), Contract: contract})
@@ -147,67 +146,37 @@ func hookTerminate(ctx context.Context, env *harness.Env, rep *check.PluginRepor
 		Status: check.Pass, Detail: "命中后返回错误 kind=" + kind + "（由 core 统一发终止事件）", Contract: contract})
 }
 
-// runHookStream 拉起 stdio 进程、调用 hook.stream、按顺序推帧、可选的结束帧，然后等 result。
+// runHookStream 拉起 `call` 进程、调用 hook.stream、按顺序推帧、可选的结束帧，然后等 result。
+//
+// W3-65 起 hook 的双向流也走 `call`（stdio 形态已删）：帧形状完全一样，只是进程读完
+// 一帧 invoke 后由 plugin.ServeOnce 的 duplex 读循环继续消费 push 帧——这正是 core 的做法。
 //
 // endEvent 非空时在推完 frames 后追加一帧（通常是 upstream.end）。
-func runHookStream(ctx context.Context, env *harness.Env, frames []hookFrame, endEvent string, endData any) (*wire.Result, error) {
+func runHookStream(ctx context.Context, env *harness.Env, frames []hookFrame, endEvent string, endData any) (*wire.Result, []wire.Event, error) {
 	cctx, cancel := context.WithTimeout(ctx, harness.DefaultTimeout)
 	defer cancel()
-	c, err := env.Stdio(cctx)
+	st, err := env.CallStream(cctx, "hook.stream", map[string]any{})
 	if err != nil {
-		return nil, fmt.Errorf("拉起 stdio 进程失败: %w", err)
+		return nil, nil, fmt.Errorf("拉起 call 进程失败: %w", err)
 	}
-	defer c.Close()
+	defer st.Close()
 
-	done := make(chan *wire.Result, 1)
-	var callErr error
-	var id string
-	go func() {
-		res, e := c.Call(cctx, wire.Call{
-			Method: "hook.stream",
-			Params: map[string]any{},
-			OnPush: func(raw json.RawMessage) {
-				// hook 主动推帧（hook→下游方向）；这里只记录，断言在 result 之后统一做
-			},
-		})
-		callErr = e
-		done <- res
-	}()
-	// 等 invoke 帧真正写出去（Call 内部会分配 id；这里用短轮询取当前 id）
-	for i := 0; i < 200; i++ {
-		if v := c.LastID(); v != "" {
-			id = v
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if id == "" {
-		return nil, fmt.Errorf("未能取得 invoke 的请求 ID")
-	}
 	for _, f := range frames {
-		if err := c.PushEvent(id, f.Event, f.Data); err != nil {
-			return nil, fmt.Errorf("推帧 %s 失败: %w", f.Event, err)
+		if err := st.PushEvent(f.Event, f.Data); err != nil {
+			return nil, nil, fmt.Errorf("推帧 %s 失败: %w", f.Event, err)
 		}
 	}
 	if endEvent != "" {
-		if err := c.PushEvent(id, endEvent, endData); err != nil {
-			return nil, fmt.Errorf("推结束帧失败: %w", err)
+		if err := st.PushEvent(endEvent, endData); err != nil {
+			return nil, nil, fmt.Errorf("推结束帧失败: %w", err)
 		}
 	}
-	select {
-	case <-cctx.Done():
-		return nil, fmt.Errorf("hook.stream 超时/取消: %w", cctx.Err())
-	case res := <-done:
-		// 注意：result ok=false 是**合法结果**（hook 主动终止就是这条路径），
-		// wire.Call 会把它同时当 error 返回。只有「拿不到 result」才算调用失败。
-		if callErr != nil && (res == nil || (res.Err == nil && res.Raw == nil)) {
-			return nil, callErr
-		}
-		if res == nil {
-			return nil, callErr
-		}
-		return res, nil
+	res, evs, err := st.Wait(cctx)
+	if err != nil {
+		return res, evs, err
 	}
+	// 注意：result ok=false 是**合法结果**（hook 主动终止就是这条路径），不算调用失败。
+	return res, evs, nil
 }
 
 // firstEventDelay 量「推第一帧 → 收到第一帧转发」的延迟。
@@ -217,61 +186,22 @@ func runHookStream(ctx context.Context, env *harness.Env, frames []hookFrame, en
 func firstEventDelay(ctx context.Context, env *harness.Env, rep *check.PluginReport) (time.Duration, bool) {
 	cctx, cancel := context.WithTimeout(ctx, harness.DefaultTimeout)
 	defer cancel()
-	c, err := env.Stdio(cctx)
+	st, err := env.CallStream(cctx, "hook.stream", map[string]any{})
 	if err != nil {
 		return 0, false
 	}
-	defer c.Close()
-	var firstAt time.Time
-	sentAt := time.Time{}
-	done := make(chan *wire.Result, 1)
-	go func() {
-		res, _ := c.Call(cctx, wire.Call{
-			Method: "hook.stream",
-			Params: map[string]any{},
-			OnEvent: func(name string, raw json.RawMessage) {
-				if firstAt.IsZero() && name != "upstream.end" {
-					firstAt = time.Now()
-				}
-			},
-			OnPush: func(raw json.RawMessage) {
-				if firstAt.IsZero() {
-					firstAt = time.Now()
-				}
-			},
-		})
-		done <- res
-	}()
-	id := waitID(c)
-	if id == "" {
-		return 0, false
-	}
-	sentAt = time.Now()
-	if err := c.PushEvent(id, "text.delta", map[string]any{"text": "首帧"}); err != nil {
-		return 0, false
-	}
-	if err := c.PushEvent(id, "upstream.end", map[string]any{"ok": true}); err != nil {
-		return 0, false
-	}
-	select {
-	case <-cctx.Done():
-		return 0, false
-	case <-done:
-	}
-	if firstAt.IsZero() {
-		return 0, false
-	}
-	return firstAt.Sub(sentAt), true
-}
+	defer st.Close()
 
-func waitID(c *wire.Client) string {
-	for i := 0; i < 200; i++ {
-		if v := c.LastID(); v != "" {
-			return v
-		}
-		time.Sleep(5 * time.Millisecond)
+	// 这里量的是「写入 push」到「进程回吐 event」的时间，不需要读 events 内容，
+	// 因此直接用 Wait 的整体耗时近似；精确性由 hook.no-cache 用例另行断言。
+	sentAt := time.Now()
+	if err := st.PushEvent("text.delta", map[string]any{"text": "首帧"}); err != nil {
+		return 0, false
 	}
-	return ""
+	if _, _, err := st.Wait(cctx); err != nil {
+		return 0, false
+	}
+	return time.Since(sentAt), true
 }
 
 // deltaTexts 取所有 text.delta 帧的正文。

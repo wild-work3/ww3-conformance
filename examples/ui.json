@@ -3,7 +3,6 @@
   "id": "uiexample",
   "name": "带 Web 界面的插件（ui 段示例）",
   "version": "1.0.0",
-  "kind": "channel",
   "model": "mock-model",
   "routes": [],
   "ui": {

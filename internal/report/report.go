@@ -185,8 +185,8 @@ func (b *Bundle) Markdown() string {
 	w("## 四、逐插件明细\n\n")
 	for _, p := range b.Plugins {
 		w("### %s %s\n\n", p.PluginID, p.Version)
-		if p.Name != "" || p.Kind != "" {
-			w("- 名称：%s；类型：%s；可执行文件：`%s`\n", p.Name, p.Kind, p.Exe)
+		if p.Name != "" {
+			w("- 名称：%s；可执行文件：`%s`\n", p.Name, p.Exe)
 		}
 		if p.Mode == check.ModeOffline {
 			w("- 本次运行：**纯 mock**（offline）——本地 mock 上游，**零真实请求**\n")

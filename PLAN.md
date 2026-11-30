@@ -5,7 +5,7 @@
 > 实施结果（可复核）：
 > - 阶段 1：`--exe` / `--` 透传 / `--descriptor` / `--preset` 已落地；`--dist ../dist` 全量 **PASS=876 / FAIL=0 / WARN=22 / SKIP=1**，与改造前基线**逐字相同**。
 > - 阶段 2：`conformance.json` 解析 + `--json-summary` / `--print-snippet` 已落地；`ability` 矩阵为**三态**（true/false/键不出现=未测）。
-> - 阶段 3：hook 层已落地（`hook.declared` / `hook.stream` / `hook.passthrough` / `hook.end` / `hook.no-error-event` / `hook.no-cache` / `hook.terminate`），loopguard 首次有准入用例（23 条）。
+> - 阶段 3：hook 层已落地（`hook.declared` / `hook.stream` / `hook.passthrough` / `hook.end` / `hook.no-error-event` / `hook.no-cache` / `hook.terminate`），agent 首次有准入用例（23 条）。
 > - 阶段 4：`templates/publish.yml` + `examples/` 已交付。
 > - **额外完成的去渠道化（W3-53 用户定案）**：19 个渠道预设从 Go 代码降级为 `presets/*.json` 数据，工具核心**零渠道知识**；`descriptors/channels.go`（751 行）与 `openai.go`（136 行）已删除。
 > - module path 改为 `github.com/wild-work3/ww3-conformance`，`go` 指令降到 `1.21`，零第三方依赖。
@@ -57,7 +57,7 @@
   ```
   没有可跑的渠道（检查 --only/--skip 与 --dist）   退出码 2
   ```
-- 结论：第三方插件**无法**用它自检；甚至**hook 插件完全没有准入用例**（实测 `--only loopguard` → 退出码 2）。
+- 结论：第三方插件**无法**用它自检；甚至**hook 插件完全没有准入用例**（实测 `--only loopguard` → 退出码 2（现为 `--only agent`））。
 
 ### 1.2 报告形状不面向注册表
 
@@ -131,7 +131,7 @@
 > 建议改成 `--exe <path> ... -- xxx.py`，也就是 `--exe` 后面可以跟解释器 exe 路径，`--` 后面的参数透传给 exe。」
 > m02861：「`--` 前的是 conformance 的参数，后面是 exe 的参数，这个逻辑很简单啊。」
 
-**不能假定「插件 = 单个 exe」**：契约只要求「能被 spawn 起来跑 `call`/`stdio`/`manifest` 子命令」，
+**不能假定「插件 = 单个 exe」**：契约只要求「能被 spawn 起来跑 `call` / `manifest` 子命令」，
 `protocol/docs/PLUGIN_PROTOCOL.md` 从未限制实现语言。Python/Node 插件的真实命令行是
 `python.exe main.py call --data <dir>`，解释器与脚本路径必须能表达出来。
 
@@ -145,7 +145,7 @@ ww3-conformance [工具自己的开关…] --exe <程序路径> -- <给被测进
 `--` 之后的那串作为**前缀**交给被测进程，conformance 自己的子命令与 `--data` 追加在其后：
 
 ```
-argv = [--exe 的值] ++ [-- 之后的参数…] ++ [子命令(call|stdio|manifest), "--data", <夹具目录>]
+argv = [--exe 的值] ++ [-- 之后的参数…] ++ [子命令(call|manifest), "--data", <夹具目录>]
 ```
 
 例：
@@ -220,7 +220,6 @@ ww3-conformance --exe /path/to/python -- /path/to/myext/main.py
   "schema": 1,
   "id": "workbuddy",
   "version": "1.0.0",
-  "kind": "channel",
   "exe_sha256": "…（可选，便于确认测的是哪份二进制；**有 `exe_args` 时不写**）",
   "exe_args": ["/path/to/myext/main.py"],
   "mode": "offline",
@@ -305,11 +304,11 @@ ww3-conformance --exe /path/to/python -- /path/to/myext/main.py
    | `hook.no-error-event` | 不自行发 `error` 终止帧 | 全帧扫描无 `event=error`（`§2-Y` 红线：终止事件只能由 core 发） |
    | `hook.no-cache` | 不做整段缓存 | 首帧透传延迟 < 阈值（如 300ms），不随总帧数增长（`§3.2.1` 硬约束 1） |
 3. 渠道/插件专属的**主动终止**用例放描述文件：`"hook": {"terminate": {"frames": [...], "want_kind": "reasoning_loop"}}`，
-   命中后断言 `result.ok == false` 且 `error.kind == want_kind`、`scope == "model"`。loopguard 的 `guard` 命令已有离线场景，
+   命中后断言 `result.ok == false` 且 `error.kind == want_kind`、`scope == "model"`。agent 的 `guard` 命令已有离线场景，
    可以直接复用它的「复读同一长行 12 次」输入。
 
-验收：`--exe dist/loopguard-hook.exe` 跑出 `LevelHook` 层 5~6 条断言且全 PASS；
-`--exe dist/loopguard-hook.exe --descriptor loopguard-hook/conformance.json` 额外验出 `reasoning_loop` 终止语义。
+验收：`--exe dist/agent-hook.exe` 跑出 `LevelHook` 层 5~6 条断言且全 PASS；
+`--exe dist/agent-hook.exe --descriptor agent-hook/conformance.json` 额外验出 `reasoning_loop` 终止语义。
 
 ### 阶段 4 · 交付「范例」而非「替插件跑」（模板 + 文档，不改工具）
 

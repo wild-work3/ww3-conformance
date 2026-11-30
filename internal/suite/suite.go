@@ -40,8 +40,6 @@ import (
 type Descriptor struct {
 	// ID 是插件 ID（manifest.id 应一致）。
 	ID string
-	// Kind 是插件类型：channel | hook。空视同 channel（旧预设都不带）。
-	Kind string
 	// Exe 是可执行文件路径（可以是解释器，如 python.exe）。
 	Exe string
 	// Args 是透传给被测进程的前缀参数（`--` 之后的参数），单 exe 插件为空。
@@ -173,7 +171,6 @@ func Run(ctx context.Context, d Descriptor, opts Options) *check.PluginReport {
 	rep.PluginID = strOr(m, d.ID, "id")
 	rep.Name = str(m, "name")
 	rep.Version = str(m, "version")
-	rep.Kind = str(m, "kind")
 	rep.Control = strSlice(m, "capabilities", "control")
 	rep.Conversation = strSlice(m, "capabilities", "conversation")
 
@@ -201,6 +198,11 @@ func Run(ctx context.Context, d Descriptor, opts Options) *check.PluginReport {
 	} else {
 		control(ctx, env, rep, d)
 	}
+
+	// ---- 工具总线（PLUGIN_TOOLS.md）----
+	//
+	// 只有两条断言，纯看 manifest，A 层也能跑（零网络）：不实跑、不打上游。
+	tools(rep, m)
 
 	// ---- 会话面 + 多轮 + 用量 ----
 	if !hasCap(rep.Conversation, "chat.generate") {
@@ -233,7 +235,7 @@ func Run(ctx context.Context, d Descriptor, opts Options) *check.PluginReport {
 	//
 	// 与渠道完全不同的形态：没有上游端点、没有模型、没有用量，
 	// 所以 chat.* 断言对它无意义，走独立的 hook 层。
-	if d.IsHook() {
+	if hasCap(rep.Conversation, "hook.stream") {
 		hookStream(ctx, env, rep, d.Hook)
 	}
 
@@ -264,6 +266,11 @@ func hasCap(caps []string, name string) bool {
 		}
 	}
 	return false
+}
+
+// hasConv 报告 manifest 是否声明了某会话面能力（读 capabilities.conversation）。
+func hasConv(m map[string]any, name string) bool {
+	return hasCap(strSlice(m, "capabilities", "conversation"), name)
 }
 
 func setupMock(env *harness.Env, d Descriptor) error {

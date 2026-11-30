@@ -23,18 +23,18 @@ func contract(ctx context.Context, env *harness.Env, rep *check.PluginReport) ma
 		return nil
 	}
 	rep.Add(check.Assertion{Level: check.LevelContract, ID: "manifest.load", Name: "manifest 可获取",
-		Status: check.Pass, Detail: fmt.Sprintf("id=%s version=%s kind=%s",
-			strOr(m, "?", "id"), strOr(m, "?", "version"), strOr(m, "?", "kind")), Contract: "PLUGIN_CLI §2"})
+		Status: check.Pass, Detail: fmt.Sprintf("id=%s version=%s",
+			strOr(m, "?", "id"), strOr(m, "?", "version")), Contract: "PLUGIN_CLI §2"})
 
-	// 必需字段
+	// 必需字段（插槽制：无 kind 字段）
 	missing := []string{}
-	for _, k := range []string{"id", "name", "version", "kind", "protocol"} {
+	for _, k := range []string{"id", "name", "version", "protocol"} {
 		if _, ok := m[k]; !ok {
 			missing = append(missing, k)
 		}
 	}
 	st := check.Pass
-	detail := "id/name/version/kind/protocol 齐备"
+	detail := "id/name/version/protocol 齐备"
 	if len(missing) > 0 {
 		st, detail = check.Fail, "缺字段: "+strings.Join(missing, ", ")
 	}
@@ -54,18 +54,11 @@ func contract(ctx context.Context, env *harness.Env, rep *check.PluginReport) ma
 		}
 	}
 
-	// kind 必须是 channel 或 hook
-	if k := str(m, "kind"); k != "channel" && k != "hook" {
-		rep.Add(check.Assertion{Level: check.LevelContract, ID: "manifest.kind", Name: "kind 合法",
-			Status: check.Fail, Detail: "kind=" + k + "（应为 channel/hook）", Contract: "PLUGIN_PROTOCOL §3"})
-	} else {
-		rep.Add(check.Assertion{Level: check.LevelContract, ID: "manifest.kind", Name: "kind 合法",
-			Status: check.Pass, Detail: "kind=" + k, Contract: "PLUGIN_PROTOCOL §3"})
-	}
-
-	// 渠道实例声明（W3-43/W3-44）：要么 manifest 声明默认实例，要么声明实例由用户自建（multi_channels）。
-	// 两者都没有时面板无从生成「添加账号」入口（也不允许拿 exe 名当渠道显示名），故判 FAIL。
-	if str(m, "kind") == "channel" {
+	// 渠道实例声明（W3-43/W3-44）：只有声明了对话能力（model 插槽）的插件才需要渠道实例——
+	// 要么 manifest 声明默认实例，要么声明实例由用户自建（multi_channels）。两者都没有时
+	// 面板无从生成「添加账号」入口（也不允许拿 exe 名当渠道显示名），故判 FAIL。
+	// 拦截器/纯工具插件不声明 chat.generate，不适用本条。
+	if hasConv(m, "chat.generate") {
 		ids, detail := map[string]bool{}, ""
 		multi, _ := m["multi_channels"].(bool)
 		defs, _ := m["default_channels"].([]any)
@@ -103,14 +96,14 @@ func contract(ctx context.Context, env *harness.Env, rep *check.PluginReport) ma
 
 	// execution 形态：渠道插件固定 call（W3-20）
 	if d := str(m, "execution", "control"); d != "" && d != "call" {
-		rep.Add(check.Assertion{Level: check.LevelContract, ID: "manifest.execution", Name: "渠道插件无常驻",
+		rep.Add(check.Assertion{Level: check.LevelContract, ID: "manifest.execution", Name: "插件无常驻",
 			Status: check.Warn, Detail: "execution.control=" + d + "（W3-20 要求 call）", Contract: "W3-20"})
 	} else {
-		rep.Add(check.Assertion{Level: check.LevelContract, ID: "manifest.execution", Name: "渠道插件无常驻",
+		rep.Add(check.Assertion{Level: check.LevelContract, ID: "manifest.execution", Name: "插件无常驻",
 			Status: check.Pass, Detail: "execution.control=call", Contract: "W3-20"})
 	}
 
-	// 必需命令：call / stdio / manifest / ping
+	// 必需命令：call / manifest / ping（stdio 已删，W3-65）
 	cliCheck(ctx, env, rep)
 
 	// call 形态：ping / initialize / capabilities.list
@@ -175,8 +168,9 @@ func cliCheck(ctx context.Context, env *harness.Env, rep *check.PluginReport) {
 		add("cli.help.alias", "-h / help 等价 --help", check.Pass, "两种写法均走 stdout", "PLUGIN_CLI §3")
 	}
 
-	// ③ 四个必需子命令：手册存在即可（逐条软断言）
-	for _, c := range []struct{ id, cmd string }{{"cli.call", "call"}, {"cli.stdio", "stdio"}, {"cli.manifest", "manifest"}, {"cli.ping", "ping"}} {
+	// ③ 三个必需子命令：手册存在即可（逐条软断言）
+	// W3-65 起契约命令从 4 条降为 3 条（删了 stdio）。
+	for _, c := range []struct{ id, cmd string }{{"cli.call", "call"}, {"cli.manifest", "manifest"}, {"cli.ping", "ping"}} {
 		so, _, code, err := run(c.cmd, "--help")
 		st, detail := check.Pass, "可用"
 		switch {
@@ -235,8 +229,9 @@ func cliCheck(ctx context.Context, env *harness.Env, rep *check.PluginReport) {
 	}
 }
 
-// contractCmds 是契约必需的四个子命令（PLUGIN_CLI §2），扫顶层手册时要排除。
-var contractCmds = []string{"call", "stdio", "manifest", "ping"}
+// contractCmds 是契约必需的三个子命令（PLUGIN_CLI §2），扫顶层手册时要排除。
+// W3-65 删了 stdio（常连形态），故 4 → 3。
+var contractCmds = []string{"call", "manifest", "ping"}
 
 // cmdRowRe 匹配顶层手册「命令：」段的每一行（行首可选缩进 + 可选 `*` 缺省标记）。
 var cmdRowRe = regexp.MustCompile(`(?m)^[ \t]*[*]?[ \t]+([a-z][a-z0-9_-]{1,20})[ \t]+\S`)

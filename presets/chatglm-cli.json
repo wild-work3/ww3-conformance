@@ -1,7 +1,6 @@
 {
   "schema": 1,
   "id": "chatglm-cli",
-  "kind": "channel",
   "model": "glm/chatglm:moe_53f",
   "live_model": "glm/chatglm:moe_53f",
   "auth": {

@@ -1,11 +1,11 @@
 // Package harness 提供准入测试的插件夹具：临时数据目录、凭据、mock 上游、
-// 以及「一次性 call 进程」与「常连 stdio 进程」两种调用形态。
+// 以及「一次性 call 进程」与「call 形态的双向流」（见 callstream.go）两种调用形态。
 //
 // 设计约束（W3-20 / W3-21）：
 //   - 渠道插件无常驻形态，core 一律用 `call` 一请求一进程；准入测试必须走同一条路，
 //     不能为了测试方便就绕过 `call` 直接调内部函数（否则测出来的不是契约）。
-//   - 插件数据根是插件安装根 `<plugins>/<id>`，凭据在 `<data>/auths/`、
-//     日志在 `<data>/logs/`、统计在 `<data>/stat/`。
+//   - 插件数据根是插件安装根（集成时是共享的 `<安装根>/data`），凭据在 `<data>/auths/`、
+//     日志在 `<data>/logs/`、统计在 `<data>/stats/`（W3-58：`stat` 已改名 `stats`）。
 //   - 渠道配置在 `chat.generate` 的 `channel_config` 字段里下发（陷阱 20），
 //     控制面调用则放在 params 的 `config` 字段。
 package harness
@@ -89,7 +89,7 @@ func (e *Env) UseNoUsage() error {
 // args 是透传给被测进程的前缀参数（单 exe 插件传 nil）。
 func NewEnv(root, id, exe string, args []string) (*Env, error) {
 	e := &Env{Root: root, ID: id, Exe: exe, Args: args, DataDir: filepath.Join(root, "data")}
-	for _, sub := range []string{"auths", "logs", "stat", "auths/flows"} {
+	for _, sub := range []string{"auths", "logs", "stats", "auths/flows"} {
 		if err := os.MkdirAll(filepath.Join(e.DataDir, sub), 0o700); err != nil {
 			return nil, fmt.Errorf("建数据目录 %s 失败: %w", sub, err)
 		}
@@ -162,7 +162,7 @@ func (e *Env) WriteConfig(obj any) error {
 
 // argv 拼出「被测进程的完整命令行」：Exe + Args + sub + ("--data" DataDir)。
 //
-// 三处调用（manifest / call / stdio）必须走同一份拼装，否则 Python/Node 插件
+// 所有调用（manifest / call / 便利命令）必须走同一份拼装，否则 Python/Node 插件
 // 会出现「某个子命令能用、另一个不能用」这类最难查的形态差异（W3-51 §3.1.1）。
 func (e *Env) argv(sub string, withData bool) []string {
 	out := make([]string, 0, len(e.Args)+4)
@@ -255,11 +255,6 @@ func (e *Env) Chat(ctx context.Context, req map[string]any, timeout time.Duratio
 		p["channel_config"] = e.Config
 	}
 	return e.Call(ctx, "chat.generate", p, timeout)
-}
-
-// Stdio 拉起常连 stdio 进程（用于契约骨架检查与 hook 双向流）。
-func (e *Env) Stdio(ctx context.Context) (*wire.Client, error) {
-	return wire.Spawn(ctx, e.ID, e.Exe, e.argv("stdio", true), nil)
 }
 
 // fill 把帧序列填进 Result。

@@ -2,7 +2,7 @@
 //
 // 三层可测深度（PLAN §2）：
 //
-//	A 层（零配置）     只给 --exe → Auto()：spawn `manifest` 取 id/kind/version，
+//	A 层（零配置）     只给 --exe → Auto()：spawn `manifest` 取 id/version/capabilities，
 //	                   无 Routes ⇒ suite.Run 自动跳过控制面与会话面（不打真上游）
 //	B 层（自带描述文件）conformance.json → LoadFile()：作者声明 mock 路由/夹具模型/能力缺口
 //	C 层（工作区预设）  presets/*.json → LoadFile()：同一个解析器，只是文件由本仓维护
@@ -35,7 +35,6 @@ const DescriptorSchema = 1
 type descriptorFile struct {
 	Schema int    `json:"schema"`
 	ID     string `json:"id"`
-	Kind   string `json:"kind"`
 	// Exe 显式指定可执行文件名（相对 --dist 目录，或绝对路径）。
 	//
 	// 空 = 走 exe.go 的约定推导（`<id>-ext` / `<id>-hook` / `<id>`，`-cli` 型用原名）。
@@ -141,7 +140,7 @@ func LoadFile(path, exe string, args []string) (Descriptor, error) {
 		exe = f.Exe
 	}
 	d := Descriptor{
-		ID: f.ID, Kind: f.Kind, Exe: exe, Args: args,
+		ID: f.ID, Exe: exe, Args: args,
 		Model: f.Model, LiveModel: f.LiveModel,
 		Auth: f.Auth, Account: f.Account,
 		AuthName: f.AuthName, AccountUID: f.AccountUID,
@@ -209,13 +208,12 @@ func Auto(ctx context.Context, exe string, args []string) (Descriptor, error) {
 		return Descriptor{}, fmt.Errorf("取 manifest 失败（--exe 是否真的是 ww3 插件？）: %w", err)
 	}
 	d.ID = strOr(m, "", "id")
-	d.Kind = strOr(m, "channel", "kind")
 	if d.ID == "" {
 		return Descriptor{}, fmt.Errorf("manifest 缺少 id 字段，无法确定插件身份")
 	}
 	d.Notes = []string{
 		fmt.Sprintf("A 层（零配置）：只验契约骨架；控制面/会话面已跳过（未提供 conformance.json，避免打到真实上游）"),
-		fmt.Sprintf("manifest: name=%s version=%s kind=%s", str(m, "name"), str(m, "version"), d.Kind),
+		fmt.Sprintf("manifest: name=%s version=%s", str(m, "name"), str(m, "version")),
 	}
 	return d, nil
 }
@@ -235,14 +233,6 @@ func manifestOf(ctx context.Context, root, exe string, args []string) (map[strin
 // 只做**结构性**校验：渠道事实对不对（路由写没写对、模型名真不真）工具无法判断，
 // 那是作者的责任——描述文件里的 notes/single_turn 等必须诚实填写（PLAN §3.2）。
 func (d *Descriptor) Validate() error {
-	switch d.Kind {
-	case "", "channel", "hook":
-	default:
-		return fmt.Errorf("kind=%q 非法（可选：channel | hook）", d.Kind)
-	}
-	if d.Kind == "hook" && len(d.Routes) > 0 {
-		return fmt.Errorf("hook 插件不接受 routes（拦截器没有上游端点，不该有 mock 路由表）")
-	}
 	for i, p := range d.UIProbes() {
 		if p.Path == "" {
 			return fmt.Errorf("ui.probes[%d].path 为空", i)
@@ -260,8 +250,7 @@ func (d *Descriptor) UIProbes() []uiProbe {
 	return d.UI.Probes
 }
 
-// IsHook 报告是否是拦截器插件。
-func (d Descriptor) IsHook() bool { return d.Kind == "hook" }
+// Descriptor 里不再有 kind（插槽制）；拦截器与否由 manifest 的 conversation 能力判定。
 
 // presetDir 是内置预设目录（C 层）。
 //

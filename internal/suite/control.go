@@ -314,6 +314,8 @@ func levelOf(id string) check.Level {
 		return check.LevelMultiTurn
 	case strings.HasPrefix(id, "session."):
 		return check.LevelSession
+	case strings.HasPrefix(id, "tools."):
+		return check.LevelTools
 	case strings.HasPrefix(id, "usage."):
 		return check.LevelUsage
 	case strings.HasPrefix(id, "live."):

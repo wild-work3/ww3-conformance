@@ -26,7 +26,6 @@ type Summary struct {
 	ID         string   `json:"id"`
 	Name       string   `json:"name,omitempty"`
 	Version    string   `json:"version,omitempty"`
-	Kind       string   `json:"kind,omitempty"`
 	ExeSHA256  string   `json:"exe_sha256,omitempty"`
 	ExeArgs    []string `json:"exe_args,omitempty"`
 	Mode       string   `json:"mode"`
@@ -129,7 +128,7 @@ func (b *Bundle) one(p *check.PluginReport, exeArgs []string) Summary {
 	c := p.Counts()
 	s := Summary{
 		Schema: SummarySchema,
-		ID:     p.PluginID, Name: p.Name, Version: p.Version, Kind: p.Kind,
+		ID:     p.PluginID, Name: p.Name, Version: p.Version,
 		ExeArgs: exeArgs,
 		Mode:    string(b.Mode),
 		At:      p.Ended.UTC().Format(time.RFC3339),

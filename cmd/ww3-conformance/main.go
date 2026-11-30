@@ -148,7 +148,7 @@ func main() {
 			if len(d.Args) > 0 {
 				src += " " + strings.Join(d.Args, " ")
 			}
-			fmt.Printf("%-14s %-8s %s\n", d.ID, orDefault(d.Kind, "channel"), src)
+			fmt.Printf("%-14s %s\n", d.ID, src)
 		}
 		return
 	}

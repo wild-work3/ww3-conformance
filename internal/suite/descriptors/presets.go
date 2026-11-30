@@ -31,7 +31,7 @@ func All(distDir, liveAuthDir string) []suite.Descriptor {
 		if err == nil {
 			if d.Exe != "" {
 				// W3-58：预设里写的 exe 名（如 "chatglm-cli"）在安装布局下位于
-				// `dist/plugins/<id>@<kind>/`，先按插件树定位，找不到再退回平铺老布局。
+				// `dist/plugins/<id>/`，先按插件树定位，找不到再退回平铺老布局。
 				if p := exeInPluginTree(distDir, n); p != "" {
 					d.Exe = p
 				} else if p := exeInPluginTreeByStem(distDir, strings.TrimSuffix(d.Exe, filepath.Ext(d.Exe))); p != "" {
@@ -45,7 +45,7 @@ func All(distDir, liveAuthDir string) []suite.Descriptor {
 		}
 		if err != nil {
 			// 预设坏掉不该让整轮静默少一个渠道：保留占位，Run 会因 manifest 不可用而明确 FAIL。
-			d = suite.Descriptor{ID: n, Kind: "channel", Exe: presetExe(distDir, n),
+			d = suite.Descriptor{ID: n, Exe: presetExe(distDir, n),
 				Notes: []string{"预设载入失败: " + err.Error()}}
 		}
 		if liveAuthDir != "" {

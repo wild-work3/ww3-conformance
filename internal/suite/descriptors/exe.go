@@ -6,7 +6,7 @@
 //
 // 约定仅用于**本仓 19 个内置预设**（与 build.sh 产物名一致，写在这里是为了能一行跑全渠道）：
 //   - 渠道插件：`<id>-ext`（workbuddy → workbuddy-ext.exe）
-//   - hook 插件：`<id>-hook`（loopguard → loopguard-hook.exe）
+//   - hook 插件：`<id>-hook`（agent → agent-hook.exe）
 //   - 例：`-cli` 型插件（chatgpt-cli / chatglm-cli）交付物就是自己的名字
 //
 // 第三方插件不走这个约定：自己的 conformance.json 写 `"exe"` 字段，或直接 `--exe <路径>`。
@@ -44,14 +44,14 @@ func joinPath(parts ...string) string { return filepath.Join(parts...) }
 //
 // 都找不到时返回第 1 步的路径（让上层报「文件不存在」并写清期望位置）。
 //
-// W3-58：安装根布局是 `dist/plugins/<id>@<kind>/`（单版本、无 manifest.json），
+// W3-58：安装根布局是 `dist/plugins/<id>/`（单版本、无 manifest.json，插槽制无 kind 后缀），
 // 因此先扫插件目录树，再回退到「平铺在 --dist 根」的老布局（便于单独跑产物目录）。
 func presetExe(distDir, id string) string {
 	if p := exeInPluginTree(distDir, id); p != "" {
 		return p
 	}
 	// -cli 型预设的 ID（chatglm-cli）与插件 ID（glm）不同，插件树里按目录名找不到，
-	// 直接扫 `dist/plugins/*@channel/` 里词干匹配的文件。
+	// 直接扫 `dist/plugins/*/` 里词干匹配的文件。
 	if p := exeInPluginTreeByStem(distDir, id); p != "" {
 		return p
 	}
@@ -96,7 +96,7 @@ func presetExeCands(distDir, id string) []string {
 	return out
 }
 
-// exeInPluginTree 在 `dist/plugins/<id>@<kind>/` 里找入口（W3-58 安装布局）。
+// exeInPluginTree 在 `dist/plugins/<id>/` 里找入口（W3-58 安装布局，裸 ID 目录）。
 func exeInPluginTree(distDir, id string) string {
 	ents, err := os.ReadDir(joinPath(distDir, "plugins"))
 	if err != nil {
@@ -107,7 +107,7 @@ func exeInPluginTree(distDir, id string) string {
 			continue
 		}
 		name := e.Name()
-		if base, _, ok := strings.Cut(name, "@"); !ok || base != id {
+		if name != id {
 			continue
 		}
 		dir := joinPath(distDir, "plugins", name)
