@@ -125,8 +125,11 @@ func contract(ctx context.Context, env *harness.Env, rep *check.PluginReport) ma
 //
 // W3-57 定案：手册一律走 **stdout** 且 rc=0（与 --version 同口径，便于 `| less` / 脚本抓取）。
 // 断言强度分两档：顶层手册 / 自定义命令手册 / --version / 非法命令 是硬断言（FAIL）；
-// 四个契约命令逐条手册是软断言（WARN）—— 它们早已存在，但 D7（systemone/images）暂缓期间
-// 不得让整渠道变红，缺一条契约命令仍值得看见，故 WARN 不 FAIL。
+// 三个契约命令逐条手册是软断言（WARN）——缺一条契约命令仍值得看见，故 WARN 不 FAIL。
+//
+// W3-84：`systemone` / `images` 不再逐条断言「命令必须存在」。它们是否存在取决于
+// `manifest.capabilities.control` 的声明，那条自洽性已由 control.go 的能力层验证过；
+// 这里再要求占位命令只会逼每个插件维护一份永远不生效的命令。
 func cliCheck(ctx context.Context, env *harness.Env, rep *check.PluginReport) {
 	add := func(id, name string, st check.Status, detail, contract string) {
 		rep.Add(check.Assertion{Level: check.LevelContract, ID: id, Name: name,

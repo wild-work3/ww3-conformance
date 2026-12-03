@@ -257,22 +257,24 @@ func control(ctx context.Context, env *harness.Env, rep *check.PluginReport, d D
 		}
 	}
 
-	// ---- systemone.decide / images.generate：不支持必须回 not_supported ----
+	// ---- systemone.decide / images.generate（W3-30 / W3-84）----
+	// 声明了能力 → 必须是真能调的；没声明 → 方法可以不注册（not_found）也可以回
+	// not_supported，两者等价（W3-84 不再要求占位命令/方法）。
 	for _, cap := range []string{"systemone.decide", "images.generate"} {
 		if has(cap) {
 			rep.Add(assert(cap, cap+" 已声明", check.Pass, "声明存在（详细校验见专属用例）",
 				"PLUGIN_PROTOCOL §5.8"))
 		} else {
 			res, err := env.Call(ctx, cap, map[string]any{}, harness.DefaultTimeout)
-			st, detail := check.Pass, "未声明且回 not_supported（正确姿势）"
+			st, detail := check.Pass, "未声明且方法不存在或回 not_supported（均符合 W3-84）"
 			if err != nil {
 				st, detail = check.Warn, "调用失败: "+err.Error()
 			} else if res.Err == nil {
-				st, detail = check.Warn, "未声明但方法返回成功（应回 not_supported）"
+				st, detail = check.Warn, "未声明但方法返回成功（应 not_supported 或不存在）"
 			} else if res.Err.Kind != "not_supported" && res.Err.Kind != "not_found" {
 				st, detail = check.Warn, "未声明时 kind="+res.Err.Kind+"（应 not_supported/not_found）"
 			}
-			rep.Add(assert(cap+".unsupported", cap+" 不支持时的姿势", st, detail, "W3-30"))
+			rep.Add(assert(cap+".unsupported", cap+" 不支持时的姿势", st, detail, "W3-30/W3-84"))
 		}
 	}
 
