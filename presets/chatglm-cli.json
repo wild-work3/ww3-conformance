@@ -119,5 +119,19 @@
   ],
   "exported_at": "2026-11-08",
   "exe": "chatglm-cli",
-  "auth_name": "glm-mock"
+  "auth_name": "glm-mock",
+  "ui": {
+    "probes": [
+      {
+        "path": "/api/accounts",
+        "want_status": 200,
+        "body_contains": "accounts"
+      },
+      {
+        "path": "/api/agents",
+        "want_status": 200,
+        "body_contains": "assistant_id"
+      }
+    ]
+  }
 }
