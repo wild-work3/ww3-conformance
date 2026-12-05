@@ -164,18 +164,29 @@ func control(ctx context.Context, env *harness.Env, rep *check.PluginReport, d D
 			"PLUGIN_PROTOCOL §5.5"))
 	}
 
-	// ---- accounts.checkin ----
-	if has("accounts.checkin") {
+	// ---- rewards.claim（签到/领奖，W3-87 由 accounts.checkin 改名）----
+	// 契约名是 rewards.claim；但存量插件仍只声明旧名，而本轮约定「不动各渠道插件」，
+	// 故两种声明都算通过（旧名记 WARN 提示按新契约改名）。都不声明则不适用，不生成断言。
+	claimMethod := ""
+	switch {
+	case has("rewards.claim"):
+		claimMethod = "rewards.claim"
+	case has("accounts.checkin"):
+		claimMethod = "accounts.checkin"
+	}
+	if claimMethod != "" {
 		p := map[string]any{}
 		if d.AccountUID != "" {
 			p["uid"] = d.AccountUID
 		}
-		res, err := env.CallWithConfig(ctx, "accounts.checkin", p, harness.DefaultTimeout)
+		res, err := env.CallWithConfig(ctx, claimMethod, p, harness.DefaultTimeout)
 		st, detail := basicOK(err, res)
 		if st != check.Pass && res != nil && res.Err != nil {
-			st, detail = check.Warn, "checkin 失败（mock 上游可能未覆盖）: "+res.Err.Error()
+			st, detail = check.Warn, "claim 失败（mock 上游可能未覆盖）: "+res.Err.Error()
+		} else if claimMethod != "rewards.claim" {
+			st, detail = check.Warn, "仍用旧名 accounts.checkin（契约已改为 rewards.claim，W3-87）"
 		}
-		rep.Add(assert("accounts.checkin", "accounts.checkin 可调用", st, detail, "PLUGIN_PROTOCOL §5.4"))
+		rep.Add(assert("rewards.claim", "rewards.claim 可调用", st, detail, "PLUGIN_PROTOCOL §5.6"))
 	}
 
 	// ---- accounts.remove：只验证存在性，不真删（会破坏后续用例）----

@@ -171,7 +171,9 @@ var abilityKeyToAssertion = map[string][]string{
 	"models":          {"models.list"},
 	"accounts":        {"accounts.list"},
 	"credits":         {"credits.get"},
-	"checkin":         {"accounts.checkin"},
+	// 「签到/领奖」→ ability 矩阵的 checkin 列。W3-87 起契约名为 rewards.claim；
+	// 旧名 accounts.checkin 仍被识别（存量插件未改名），两者任一即算有此能力。
+	"checkin":         {"rewards.claim", "accounts.checkin"},
 	"resource_detail": {"accounts.resource_detail"},
 	"stats":           {"stats.get"},
 	"session":         {"session.schema"},

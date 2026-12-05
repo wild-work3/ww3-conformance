@@ -61,9 +61,10 @@ func chatBasics(ctx context.Context, env *harness.Env, rep *check.PluginReport, 
 	// 事件名合法性（IPC_CHAT §3 事件集）
 	// 注意 completed/incomplete 是契约的终止事件（IPC_CHAT §3 表），不是越界事件；
 	// 早期漏掉它们会把合规插件判成 FAIL。
+	// async.complete 早期是「预留未定义」的保留位，零实现零消费者，已从契约删除（IPC_CHAT §3.1）。
 	valid := map[string]bool{"text.delta": true, "reasoning.delta": true, "tool_call.delta": true,
 		"usage": true, "finish_reason": true, "error": true, "image.delta": true, "meta": true,
-		"completed": true, "incomplete": true, "async.complete": true}
+		"completed": true, "incomplete": true}
 	bad := []string{}
 	for _, e := range res.Events {
 		if !valid[e.Name] {
