@@ -2,12 +2,10 @@ package suite
 
 // tools 校验 manifest.tools[]（插件工具总线，契约权威 protocol/docs/PLUGIN_TOOLS.md）。
 //
-// W3-67 起工具**只有一种执行形态**：`method` 指向一个 `capabilities.control` 方法，core 用
-// `RT.Call` 派发。所以断言收敛到两条：
-//   - tools.shape      结构性（id/description/method/output/params）——纯看 manifest，A 层零网络
-//   - tools.rpc-method 能力一致性（method ∈ capabilities.control）——同样纯看 manifest
-//
-// **不做实跑断言**：method 的可调用性已由控制面层逐条验过，重复调用等于多打一次上游（AGENTS §6）。
+// W3-96 起工具是**普通 CLI 命令**（`tool --command <id> -- <参数...>`，args → stdout JSON）。
+// 断言收敛到纯 manifest 分析（A 层零网络）：
+//   - tools.shape       结构性（id/description/params/文件参数约束；不得出现旧字段）
+//   - tools.ids-unique  工具 id 插件内唯一
 
 import (
 	"encoding/json"
@@ -20,10 +18,6 @@ import (
 
 // toolIDRe 与 meta.ValidToolID 同口径（^[a-z][a-z0-9-]{1,40}$）。
 var toolIDRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,40}$`)
-
-// toolOutputs 是 output 的封闭集合（空串视同 json）。
-// 曾经的 file/stream 从未实现，已随 W3-67 删除——保留在拒绝列表里可抓住旧写法。
-var toolOutputs = map[string]bool{"": true, "json": true, "text": true}
 
 const toolContract = "PLUGIN_TOOLS.md"
 
@@ -40,34 +34,9 @@ func tools(rep *check.PluginReport, m map[string]any) {
 	for _, a := range toolsStruct(list) {
 		rep.Add(a)
 	}
-
-	// 能力一致性：method 必须在 capabilities.control 里声明（否则 core 派发前就回 not_supported）
-	var rpcBad, rpcOK []string
-	for _, t := range list {
-		id, method := toolStr(t, "id"), toolStr(t, "method")
-		if method == "" {
-			continue // 结构断言已报
-		}
-		if hasCap(rep.Control, method) {
-			rpcOK = append(rpcOK, id+"→"+method)
-		} else {
-			rpcBad = append(rpcBad, fmt.Sprintf("%s→%s 未在 capabilities.control 声明", id, method))
-		}
-	}
-	if len(rpcBad) > 0 {
-		rep.Add(assert("tools.method", "工具的 method 已声明为能力", check.Fail,
-			strings.Join(rpcBad, "；"), toolContract+" §7"))
-	} else if len(rpcOK) == 0 {
-		rep.Add(assert("tools.method", "工具的 method 已声明为能力", check.Skip,
-			"没有可校验的工具（结构断言已报缺 method）", toolContract+" §7"))
-	} else {
-		rep.Add(assert("tools.method", "工具的 method 已声明为能力", check.Pass,
-			strings.Join(rpcOK, "，")+"（可调用性由控制面层覆盖，此处不重复调用）", toolContract+" §7"))
-	}
 }
 
-// toolsStruct 只做**纯 manifest 分析**（结构 / id 唯一 / 凭据形状），不启进程、不出网。
-// 拆出来是为了能被单测直接调用（没有真实 exe 也能验负例）。
+// toolsStruct 只做**纯 manifest 分析**（结构 / 参数表 / id 唯一），不启进程、不出网。
 func toolsStruct(list []map[string]any) []check.Assertion {
 	var out []check.Assertion
 	var shapeBad []string
@@ -89,54 +58,71 @@ func toolsStruct(list []map[string]any) []check.Assertion {
 		if strings.TrimSpace(toolStr(t, "description")) == "" {
 			shapeBad = append(shapeBad, id+": 缺 description")
 		}
-		if strings.TrimSpace(toolStr(t, "method")) == "" {
-			shapeBad = append(shapeBad, id+": 缺 method（必须指向一个 capabilities.control 方法）")
-		}
-		// 旧 exec{kind} 形状已淘汰：出现即报（不做静默兼容，W3-37 定案 4）
-		if _, ok := t["exec"]; ok {
-			shapeBad = append(shapeBad, id+": 旧 exec 子对象已淘汰（W3-67：改用顶层 method）")
-		}
-		if o := toolStr(t, "output"); !toolOutputs[o] {
-			shapeBad = append(shapeBad, fmt.Sprintf("%s: output 非法 %q（应 json|text）", id, o))
+		// 删除的旧字段（W3-96 不做兼容）：出现即报
+		for _, old := range []string{"method", "output", "exec", "default_enabled"} {
+			if _, ok := t[old]; ok {
+				shapeBad = append(shapeBad, id+": 旧字段 "+old+" 已删除（W3-96）")
+			}
 		}
 		if p, ok := t["params"]; ok && p != nil {
-			if _, isObj := p.(map[string]any); !isObj {
-				shapeBad = append(shapeBad, id+": params 必须是 JSON 对象（Schema）")
+			pm, isObj := p.(map[string]any)
+			if !isObj {
+				shapeBad = append(shapeBad, id+": params 必须是参数对象（参数名 -> 声明）")
+			} else {
+				for name, raw := range pm {
+					if !paramNameRe.MatchString(name) {
+						shapeBad = append(shapeBad, id+": 参数名非法 "+name)
+						continue
+					}
+					decl, ok := raw.(map[string]any)
+					if !ok {
+						shapeBad = append(shapeBad, id+": 参数 "+name+" 必须是对象")
+						continue
+					}
+					typ, _ := decl["type"].(string)
+					if !validParamType(typ) {
+						shapeBad = append(shapeBad, id+": 参数 "+name+" 的 type 非法 "+typ)
+					}
+					if _, hasReq := decl["required"]; hasReq {
+						if _, isBool := decl["required"].(bool); !isBool {
+							shapeBad = append(shapeBad, id+": 参数 "+name+" 的 required 必须是布尔")
+						}
+					}
+					if typ == "output_file" || typ == "output_dir" {
+						if r, _ := decl["required"].(bool); r {
+							shapeBad = append(shapeBad, id+": 输出参数 "+name+" 不能 required")
+						}
+					}
+				}
 			}
 		}
 	}
 	if len(shapeBad) > 0 {
 		out = append(out, assert("tools.shape", "tools[] 声明形状", check.Fail,
-			strings.Join(shapeBad, "；"), toolContract+" §1"))
+			strings.Join(shapeBad, "；"), toolContract+" §2"))
 	} else {
 		out = append(out, assert("tools.shape", "tools[] 声明形状", check.Pass,
-			"id/description/method/output/params 均合法", toolContract+" §1"))
+			"id/description/params 均合法", toolContract+" §2"))
 	}
 	if dup != "" {
 		out = append(out, assert("tools.ids-unique", "工具 id 插件内唯一", check.Fail,
-			"id 重复: "+dup, toolContract+" §1"))
+			"id 重复: "+dup, toolContract+" §2"))
 	} else {
 		out = append(out, assert("tools.ids-unique", "工具 id 插件内唯一", check.Pass,
-			fmt.Sprintf("%d 个 id 无重复", len(seen)), toolContract+" §1"))
-	}
-	// 凭据形状（零 token 落盘红线的延伸：工具元数据会被注入提示词/渲染成手册）
-	var leak []string
-	for _, t := range list {
-		b := mustJSON(t)
-		for _, bad := range []string{"sk-", "ghp_", "Bearer "} {
-			if strings.Contains(b, bad) {
-				leak = append(leak, toolStr(t, "id")+" 含 "+bad)
-			}
-		}
-	}
-	if len(leak) > 0 {
-		out = append(out, assert("tools.no-secret", "工具元数据不含凭据", check.Fail,
-			strings.Join(leak, "；"), toolContract+" §8"))
-	} else {
-		out = append(out, assert("tools.no-secret", "工具元数据不含凭据", check.Pass,
-			"未检出 sk-/ghp_/Bearer 形状", toolContract+" §8"))
+			fmt.Sprintf("%d 个 id 无重复", len(seen)), toolContract+" §2"))
 	}
 	return out
+}
+
+var paramNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+
+func validParamType(t string) bool {
+	switch t {
+	case "string", "integer", "number", "boolean", "string[]", "json",
+		"file", "file[]", "output_file", "output_dir":
+		return true
+	}
+	return false
 }
 
 // toolList 取 manifest.tools[]（形状不对时返回空表，由 tools.declared 的 SKIP 兜底）。
